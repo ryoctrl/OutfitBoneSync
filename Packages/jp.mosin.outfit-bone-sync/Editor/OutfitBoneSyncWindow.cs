@@ -284,9 +284,10 @@ namespace OutfitBoneSync.Editor
 
         static string Status(Entry e)
         {
-            if (e.plan.pairCount == 0) return "対応ボーンなし";
+            if (!e.plan.CanApply) return "適用できません（変更内容を確認）";
+            if (e.plan.migrating) return $"旧版 → 1.0 へ移行 / 変更 {e.plan.ChangeCount}";
             int n = e.plan.ChangeCount;
-            if (e.comp == null) return n > 0 ? $"未適用 / 変更 {n}" : "未適用 / 変更なし";
+            if (e.comp == null || !e.comp.IsInitialized) return n > 0 ? $"未適用 / 変更 {n}" : "未適用 / 変更なし";
             var s = e.comp.autoFollow ? "適用済み / 自動追従" : "適用済み";
             return n > 0 ? $"{s} / 未反映 {n}" : s;
         }
@@ -298,7 +299,7 @@ namespace OutfitBoneSync.Editor
             {
                 EditorGUILayout.LabelField(
                     "対象: 衣装ボーンの Transform（Position / Rotation / Scale）。メッシュ・ウェイト・マテリアルは変更しない。" +
-                    "適用前: 適用済み衣装に記録された元の値。",
+                    "適用前: 初回適用または移行直前の値。衣装側の手調整は再計算で置き換わります。",
                     EditorStyles.wordWrappedMiniLabel);
                 var selected = _entries.Where(IsSelected).ToList();
                 if (selected.Count == 0)
@@ -308,7 +309,7 @@ namespace OutfitBoneSync.Editor
                     EditorGUILayout.Space(4);
                     int n = e.plan.ChangeCount;
                     int applied = e.plan.bones.Count(x => x.DiffersFromOriginal);
-                    string title = n > 0 ? $"変更 {n}"
+                    string title = !e.plan.CanApply ? "適用保留" : n > 0 ? $"変更 {n}"
                         : e.comp != null ? $"適用済み / 変更済み {applied}"
                         : "変更なし";
                     bool open = !_collapsed.Contains(e.root);
@@ -325,6 +326,10 @@ namespace OutfitBoneSync.Editor
                         else _collapsed.Add(e.root);
                     }
                     if (!nowOpen) continue;
+                    if (e.plan.CanApply)
+                        EditorGUILayout.LabelField("衣装の基準姿勢", e.plan.source);
+                    if (e.plan.migrating)
+                        EditorGUILayout.HelpBox("旧版から移行します。現在の状態と旧記録を退避してから再計算します。「元に戻す」で移行直前に戻せます。", MessageType.Info);
                     foreach (var w in e.plan.warnings) EditorGUILayout.HelpBox(w, MessageType.Warning);
                     using (new EditorGUI.IndentLevelScope())
                         BoneSyncGUI.DrawPlanTable(e.plan);
@@ -336,9 +341,9 @@ namespace OutfitBoneSync.Editor
         {
             using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
             {
-                _autoFollow = EditorGUILayout.ToggleLeft(new GUIContent("自動追従", "アバターのボーン変更時に再適用"), _autoFollow);
+                _autoFollow = EditorGUILayout.ToggleLeft(new GUIContent("新規衣装の自動追従", "既存衣装のオン・オフは衣装ごとの Inspector で変更できます"), _autoFollow);
                 var selected = _entries.Where(IsSelected).ToList();
-                int canApply = selected.Count(x => x.plan.pairCount > 0);
+                int canApply = selected.Count(x => x.plan.CanApply);
                 int canRevert = selected.Count(x => x.comp != null);
                 using (new EditorGUILayout.HorizontalScope())
                 {
@@ -367,9 +372,9 @@ namespace OutfitBoneSync.Editor
             var messages = new List<string>();
             foreach (var e in _entries.Where(IsSelected).ToList())
             {
-                if (e.plan.pairCount == 0)
+                if (!e.plan.CanApply)
                 {
-                    messages.Add($"{e.root.name}: 対応ボーンなし（スキップ）");
+                    messages.Add($"{e.root.name}: 適用保留。{string.Join(" / ", e.plan.warnings)}");
                     continue;
                 }
                 Undo.IncrementCurrentGroup();
@@ -377,14 +382,17 @@ namespace OutfitBoneSync.Editor
                 Undo.SetCurrentGroupName("Outfit Bone Sync 適用");
                 var c = e.comp != null ? e.comp : Undo.AddComponent<OutfitBoneSync>(e.root.gameObject);
                 Undo.RecordObject(c, "Outfit Bone Sync 適用");
-                c.avatarRoot = BoneSyncCore.FindAvatarRoot(e.root) == _avatar ? null : _avatar;
-                c.autoFollow = _autoFollow;
+                if (e.comp == null || BoneSyncCore.FindAvatarRoot(c) != _avatar)
+                    c.avatarRoot = BoneSyncCore.FindAvatarRoot(e.root) == _avatar ? null : _avatar;
+                if (e.comp == null || c.records.Count == 0) c.autoFollow = _autoFollow;
                 EditorUtility.SetDirty(c);
                 if (PrefabUtility.IsPartOfPrefabInstance(c)) PrefabUtility.RecordPrefabInstancePropertyModifications(c);
                 var r = BoneSyncCore.Apply(c, true);
                 OutfitBoneSyncAutoFollow.Forget(c);
                 Undo.CollapseUndoOperations(group);
-                messages.Add($"{e.root.name}: 適用（変更 {r.changedCount}）");
+                messages.Add(r.applied
+                    ? $"{e.root.name}: {(e.plan.migrating ? "移行して適用" : "適用")}（変更 {r.changedCount}）"
+                    : $"{e.root.name}: 適用保留。{string.Join(" / ", r.warnings)}");
             }
             _message = messages.Count > 0 ? string.Join("\n", messages) + "\n取り消し: 元に戻す / Ctrl+Z" : null;
             _dirty = true;
@@ -401,7 +409,7 @@ namespace OutfitBoneSync.Editor
             {
                 var name = e.root.name;
                 var n = BoneSyncCore.RevertAndRemove(e.comp);
-                messages.Add($"{name}: 元に戻す（復元 {n}、コンポーネント削除）");
+                messages.Add($"{name}: 元に戻す（復元 {n}）");
             }
             _message = messages.Count > 0 ? string.Join("\n", messages) + "\n取り消し: Ctrl+Z" : null;
             _dirty = true;

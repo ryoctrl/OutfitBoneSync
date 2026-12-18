@@ -22,9 +22,10 @@ namespace OutfitBoneSync.Editor
             serializedObject.Update();
 
             EditorGUILayout.HelpBox(
-                "アバターのボーン変更量（基準値との差）を衣装ボーンの Transform に適用。適用前の値は記録済み。" +
-                "アバター・衣装の変更、適用前のプレビュー: ウィンドウ",
-                MessageType.None);
+                c.NeedsMigration ? "旧版の記録です。再適用で基準姿勢を取得し、移行直前の値と旧記録を退避します。移行までは自動追従とビルド時の再計算を行いません。"
+                : c.IsInitialized ? "保存した基準姿勢から再計算します。元に戻すと初回適用または移行の直前に戻ります。"
+                : "「適用」で基準姿勢と復元用の値を記録します。",
+                c.NeedsMigration ? MessageType.Warning : MessageType.Info);
 
             var root = BoneSyncCore.FindAvatarRoot(c);
             using (new EditorGUI.DisabledScope(true))
@@ -59,6 +60,7 @@ namespace OutfitBoneSync.Editor
                 _changesTime = EditorApplication.timeSinceStartup;
             }
             if (_plan == null) return;
+            if (_plan.CanApply) EditorGUILayout.LabelField("衣装の基準姿勢", _plan.source);
 
             if (c.referenceAvatar != null)
             {
@@ -74,9 +76,9 @@ namespace OutfitBoneSync.Editor
                     OutfitBoneSyncWindow.Open().SetAvatarAndOutfit(root, c.transform);
                     GUIUtility.ExitGUI();
                 }
-                using (new EditorGUI.DisabledScope(_plan.ChangeCount == 0))
+                using (new EditorGUI.DisabledScope(!_plan.CanApply || (!_plan.NeedsRecording && _plan.ChangeCount == 0)))
                 {
-                    if (GUILayout.Button(_plan.ChangeCount > 0 ? $"再適用（{_plan.ChangeCount}）" : "再適用",
+                    if (GUILayout.Button(c.NeedsMigration ? "移行して適用" : !c.IsInitialized ? "適用" : $"再適用（{_plan.ChangeCount}）",
                             GUILayout.Height(28)))
                     {
                         var r = BoneSyncCore.Apply(c, true);
@@ -85,12 +87,12 @@ namespace OutfitBoneSync.Editor
                         _changesTime = -10;
                     }
                 }
-                if (GUILayout.Button(new GUIContent("元に戻す", "衣装ボーンを適用前の値に復元し、コンポーネントを削除。Ctrl+Z で取り消し可"),
+                if (GUILayout.Button(new GUIContent("元に戻す", "初回適用または移行の直前に復元。Ctrl+Z で取り消し可"),
                         GUILayout.Height(28)))
                 {
                     var name = c.name;
                     var n = BoneSyncCore.RevertAndRemove(c);
-                    Debug.Log($"[OutfitBoneSync] {name}: 元に戻す（復元 {n}、コンポーネント削除）");
+                    Debug.Log($"[OutfitBoneSync] {name}: 元に戻す（復元 {n}）");
                     GUIUtility.ExitGUI();
                 }
             }

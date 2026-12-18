@@ -28,7 +28,7 @@ namespace OutfitBoneSync.Editor
                 foreach (var c in ctx.AvatarRootObject.GetComponentsInChildren<OutfitBoneSync>(true))
                 {
                     if (c.avatarRoot == null) c.avatarRoot = ctx.AvatarRootTransform;
-                    var result = BoneSyncCore.Apply(c, false);
+                    var result = BoneSyncCore.ApplySaved(c);
                     foreach (var w in result.warnings)
                         Debug.LogWarning($"[OutfitBoneSync] {c.name}: {w}", c);
                     Object.DestroyImmediate(c);

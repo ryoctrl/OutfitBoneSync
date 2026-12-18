@@ -34,15 +34,14 @@ namespace OutfitBoneSync.Editor
             var all = Object.FindObjectsByType<OutfitBoneSync>(FindObjectsInactive.Include, FindObjectsSortMode.None);
             foreach (var c in all)
             {
-                if (!c.autoFollow || EditorUtility.IsPersistent(c)) continue;
+                if (!c.autoFollow || !c.IsInitialized || EditorUtility.IsPersistent(c)) continue;
                 if ((c.hideFlags & HideFlags.NotEditable) != 0) continue;
                 var h = BoneSyncCore.AvatarPoseHash(c, out var valid);
                 if (!valid) continue;
                 var id = c.GetInstanceID();
                 if (Hashes.TryGetValue(id, out var old) && old == h) continue;
-                BoneSyncCore.Apply(c, false);
-                // 合わせた結果で控えが増えると値が変わるので、合わせたあとの値で覚え直す
-                Hashes[id] = BoneSyncCore.AvatarPoseHash(c, out _);
+                BoneSyncCore.ApplySaved(c);
+                Hashes[id] = h;
             }
         }
     }

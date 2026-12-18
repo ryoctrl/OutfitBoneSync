@@ -23,22 +23,22 @@ namespace OutfitBoneSync.Editor
             var rows = new List<Row>();
             foreach (var bp in plan.bones)
             {
-                if (bp.origPosition != bp.curPosition || bp.curPosition != bp.newPosition)
+                if (!bp.origPosition.Equals(bp.curPosition) || !bp.curPosition.Equals(bp.newPosition))
                     rows.Add(new Row
                     {
-                        bone = bp.bone, item = "Position", changes = bp.curPosition != bp.newPosition,
+                        bone = bp.bone, item = "Position", changes = !bp.curPosition.Equals(bp.newPosition),
                         original = Fmt(bp.origPosition), current = Fmt(bp.curPosition), next = Fmt(bp.newPosition),
                     });
-                if (bp.origRotation != bp.curRotation || bp.curRotation != bp.newRotation)
+                if (!bp.origRotation.Equals(bp.curRotation) || !bp.curRotation.Equals(bp.newRotation))
                     rows.Add(new Row
                     {
-                        bone = bp.bone, item = "Rotation", changes = bp.curRotation != bp.newRotation,
+                        bone = bp.bone, item = "Rotation", changes = !bp.curRotation.Equals(bp.newRotation),
                         original = Fmt(bp.origRotation), current = Fmt(bp.curRotation), next = Fmt(bp.newRotation),
                     });
-                if (bp.origScale != bp.curScale || bp.curScale != bp.newScale)
+                if (!bp.origScale.Equals(bp.curScale) || !bp.curScale.Equals(bp.newScale))
                     rows.Add(new Row
                     {
-                        bone = bp.bone, item = "Scale", changes = bp.curScale != bp.newScale,
+                        bone = bp.bone, item = "Scale", changes = !bp.curScale.Equals(bp.newScale),
                         original = Fmt(bp.origScale), current = Fmt(bp.curScale), next = Fmt(bp.newScale),
                     });
             }
@@ -185,7 +185,8 @@ namespace OutfitBoneSync.Editor
                         GUILayout.Label(r.item, EditorStyles.miniLabel, GUILayout.Width(62));
                         if (showOriginal) GUILayout.Label(r.original, EditorStyles.miniLabel, GUILayout.MinWidth(90));
                         GUILayout.Label(r.current, EditorStyles.miniLabel, GUILayout.MinWidth(90));
-                        GUILayout.Label(r.changes ? r.next : "—",
+                        // 表示桁未満の差も Inspector と同じ値に揃える。
+                        GUILayout.Label(r.changes ? r.next + (r.current == r.next ? " (微差)" : "") : "—",
                             r.changes ? ChangedStyle : EditorStyles.miniLabel, GUILayout.MinWidth(90));
                     }
                 }

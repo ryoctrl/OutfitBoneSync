@@ -6,7 +6,7 @@ namespace OutfitBoneSync
 {
     /// <summary>
     /// 衣装のボーンを、アバターのボーンの改変（Position・Rotation・Scale を元のアバターから変えた分）に合わせる。
-    /// 衣装のルートに付ける。合わせる前の衣装のボーンの値は records に控え、何度合わせても同じ結果になり、元にも戻せる。
+    /// 衣装のルートに付ける。基準姿勢の差と、元に戻すための適用直前の値を分けて保存する。
     /// アップロード時（と Play Mode）は、NDMF があれば Modular Avatar の処理より前にもう一度合わせてから、このコンポーネントを消す。
     /// </summary>
     [DisallowMultipleComponent]
@@ -25,6 +25,12 @@ namespace OutfitBoneSync
         [Tooltip("適用前の衣装ボーンの値（自動記録）")]
         public List<BoneRecord> records = new List<BoneRecord>();
 
+        // 旧コンポーネントには新しいフィールドがない。シーンを開いただけでは移行しない。
+        [HideInInspector] public List<BoneRecord> legacyRecords = new List<BoneRecord>();
+
+        public bool IsInitialized => records.Count > 0 && records.TrueForAll(x => x != null && x.version == 1);
+        public bool NeedsMigration => records.Count > 0 && records.Exists(x => x != null && x.version == 0);
+
         [Serializable]
         public class BoneRecord
         {
@@ -32,6 +38,13 @@ namespace OutfitBoneSync
             public Vector3 localPosition;
             public Quaternion localRotation;
             public Vector3 localScale;
+
+            // 0.1.x の local* は計算にも使用していた。1.0 では復元専用。
+            public int version;
+            public Transform avatarBone;
+            public GameObject reference;
+            public Matrix4x4 restOffset; // 本体の基準行列の逆 × 衣装の基準行列
+            public string source;
         }
     }
 }

@@ -37,6 +37,7 @@ namespace OutfitBoneSync.Editor
         public Transform avatarRoot;
         public int pairCount;
         public int changedCount;
+        public bool applied;
         public readonly List<string> warnings = new List<string>();
     }
 
@@ -52,8 +53,10 @@ namespace OutfitBoneSync.Editor
         /// <summary>まだ控えていないボーン（適用すると今の値を合わせる前の値として控える）。</summary>
         public bool newRecord;
 
-        public bool Changes => curPosition != newPosition || curRotation != newRotation || curScale != newScale;
-        public bool DiffersFromOriginal => origPosition != newPosition || origRotation != newRotation || origScale != newScale;
+        internal OutfitBoneSync.BoneRecord binding;
+
+        public bool Changes => !curPosition.Equals(newPosition) || !curRotation.Equals(newRotation) || !curScale.Equals(newScale);
+        public bool DiffersFromOriginal => !origPosition.Equals(newPosition) || !origRotation.Equals(newRotation) || !origScale.Equals(newScale);
     }
 
     /// <summary>衣装を合わせたら、どのボーンがどう変わるか（シーンは変えない）。</summary>
@@ -65,6 +68,16 @@ namespace OutfitBoneSync.Editor
         public string referenceDescription = "";
         public readonly List<BonePlan> bones = new List<BonePlan>();
         public readonly List<string> warnings = new List<string>();
+        public bool migrating;
+        public string source;
+        public bool CanApply => pairCount > 0 && bones.Count > 0;
+        public bool NeedsRecording => bones.Any(b => b.newRecord || b.avatar == null);
+        internal SyncPlan Stop(string reason)
+        {
+            bones.Clear();
+            warnings.Add(reason);
+            return this;
+        }
         public int ChangeCount => bones.Count(x => x.Changes);
     }
 
@@ -77,7 +90,7 @@ namespace OutfitBoneSync.Editor
     /// Position・Rotation・Scale をそのまま写したのと同じ値になり、衣装のボーンが少し違う場合も
     /// その違いを保ったまま同じだけ動かす。
     /// </summary>
-    public static class BoneSyncCore
+    public static partial class BoneSyncCore
     {
         const float PosEps = 1e-6f;
         const float ScaleEps = 1e-5f;
@@ -271,9 +284,10 @@ namespace OutfitBoneSync.Editor
                     return "Animator の Avatar（skeleton）";
                 }
                 p = t.localPosition; r = t.localRotation; s = t.localScale;
-                return "現在値（変更なしとみなす）";
+                return Missing;
             }
 
+            public const string Missing = "現在値（基準不明）";
             public const string SourceReference = "基準アバター";
 
             /// <summary>改変前の、アバターのルートから見たボーン t の行列。</summary>
@@ -316,141 +330,28 @@ namespace OutfitBoneSync.Editor
         /// </summary>
         public static SyncPlan Plan(Transform outfitRoot, Transform avatarRoot, GameObject referenceAvatar,
             List<OutfitBoneSync.BoneRecord> records)
-        {
-            var plan = new SyncPlan { avatarRoot = avatarRoot, outfitRoot = outfitRoot };
-            if (avatarRoot == null)
-            {
-                plan.warnings.Add("対象アバターなし。衣装をアバターの子に配置、またはアバターを指定。");
-                return plan;
-            }
-            var pairs = Match(outfitRoot, avatarRoot, plan.warnings);
-            plan.pairCount = pairs.Count;
-            var refPose = new ReferencePose(avatarRoot, referenceAvatar);
-            plan.referenceDescription = refPose.Description;
-            if (pairs.Count == 0) return plan;
+            => MakePlan(outfitRoot, avatarRoot, referenceAvatar, records, false);
 
-            // 合わせる前の値: 控えがあればその値、無ければ今の値
-            var map = new Dictionary<Transform, BonePlan>();
-            if (records != null)
-            {
-                foreach (var rec in records)
-                {
-                    if (rec.bone == null || map.ContainsKey(rec.bone)) continue;
-                    map[rec.bone] = new BonePlan
-                    {
-                        bone = rec.bone,
-                        origPosition = rec.localPosition, origRotation = rec.localRotation, origScale = rec.localScale,
-                    };
-                }
-            }
-            foreach (var pair in pairs)
-            {
-                if (map.TryGetValue(pair.outfit, out var known))
-                {
-                    known.avatar = pair.avatar;
-                    continue;
-                }
-                var o = pair.outfit;
-                var bp = new BonePlan
-                {
-                    bone = o, avatar = pair.avatar, newRecord = true,
-                    origPosition = o.localPosition, origRotation = o.localRotation, origScale = o.localScale,
-                };
-                // 手で（または MA の「位置を元アバターに合わせてリセット」で）すでにアバターの改変後の値に
-                // 合わせてあるボーンは、改変前の値を元として控える。そのまま控えると改変が二重にかかるため。
-                refPose.GetLocal(pair.avatar, out var rp, out var rr, out var rs);
-                var a = pair.avatar;
-                bool avatarChanged = !Same(a.localPosition, a.localRotation, a.localScale, rp, rr, rs);
-                bool outfitEqualsCurrent = Same(bp.origPosition, bp.origRotation, bp.origScale,
-                    a.localPosition, a.localRotation, a.localScale);
-                if (avatarChanged && outfitEqualsCurrent)
-                {
-                    bp.origPosition = rp; bp.origRotation = rr; bp.origScale = rs;
-                    plan.warnings.Add($"{o.name}: アバターの改変後の値と一致。基準値を適用前の値として記録");
-                }
-                map[o] = bp;
-            }
-            foreach (var bp in map.Values)
-            {
-                bp.curPosition = bp.bone.localPosition;
-                bp.curRotation = bp.bone.localRotation;
-                bp.curScale = bp.bone.localScale;
-            }
-
-            // いったん合わせる前の値に戻した状態を基準に、親から順に置き直す（何度合わせても同じ結果にする）
-            var ctx = new PlanContext { map = map, refPose = refPose };
-            foreach (var bp in map.Values) ctx.NewWorld(bp.bone);
-            plan.bones.AddRange(map.Values.OrderBy(x => Depth(x.bone)));
-            return plan;
-        }
-
-        class PlanContext
-        {
-            public Dictionary<Transform, BonePlan> map;
-            public ReferencePose refPose;
-            readonly Dictionary<Transform, Matrix4x4> _orig = new Dictionary<Transform, Matrix4x4>();
-            readonly Dictionary<Transform, Matrix4x4> _new = new Dictionary<Transform, Matrix4x4>();
-
-            /// <summary>衣装のボーンを合わせる前の値に戻したときのワールド行列。</summary>
-            public Matrix4x4 OrigWorld(Transform t)
-            {
-                if (t == null) return Matrix4x4.identity;
-                if (_orig.TryGetValue(t, out var m)) return m;
-                m = OrigWorld(t.parent) * (map.TryGetValue(t, out var bp)
-                    ? Matrix4x4.TRS(bp.origPosition, bp.origRotation, bp.origScale)
-                    : Matrix4x4.TRS(t.localPosition, t.localRotation, t.localScale));
-                _orig[t] = m;
-                return m;
-            }
-
-            /// <summary>合わせたあとのワールド行列。対応するボーンは、ここで合わせたあとの Local の値を決める。</summary>
-            public Matrix4x4 NewWorld(Transform t)
-            {
-                if (t == null) return Matrix4x4.identity;
-                if (_new.TryGetValue(t, out var m)) return m;
-                var parent = NewWorld(t.parent);
-                if (!map.TryGetValue(t, out var bp))
-                {
-                    m = parent * Matrix4x4.TRS(t.localPosition, t.localRotation, t.localScale);
-                }
-                else if (bp.avatar == null)
-                {
-                    bp.newPosition = bp.origPosition; bp.newRotation = bp.origRotation; bp.newScale = bp.origScale;
-                    m = parent * Matrix4x4.TRS(bp.newPosition, bp.newRotation, bp.newScale);
-                }
-                else
-                {
-                    var target = refPose.Delta(bp.avatar) * OrigWorld(t);
-                    Decompose(parent.inverse * target, out var p, out var r, out var s);
-
-                    // 計算の誤差で値が細かく揺れないように、元の値・アバターのボーンの値に近ければその値にする
-                    var a = bp.avatar;
-                    if (Same(p, r, s, bp.origPosition, bp.origRotation, bp.origScale))
-                    {
-                        p = bp.origPosition; r = bp.origRotation; s = bp.origScale;
-                    }
-                    else if (Same(p, r, s, a.localPosition, a.localRotation, a.localScale))
-                    {
-                        p = a.localPosition; r = a.localRotation; s = a.localScale;
-                    }
-                    bp.newPosition = p; bp.newRotation = r; bp.newScale = s;
-                    m = parent * Matrix4x4.TRS(p, r, s);
-                }
-                _new[t] = m;
-                return m;
-            }
-        }
-
-        /// <summary>衣装のボーンをアバターのボーンの改変に合わせる。recordUndo が true なら Undo に積む。</summary>
+        /// <summary>明示的な適用。旧記録を退避し、実際の適用直前の値を復元用に保存する。</summary>
         public static SyncResult Apply(OutfitBoneSync c, bool recordUndo)
+            => Execute(c, recordUndo, false);
+
+        /// <summary>自動追従・ビルド専用。基準の新規作成や旧記録の移行はしない。</summary>
+        public static SyncResult ApplySaved(OutfitBoneSync c) => Execute(c, false, true);
+
+        static SyncResult Execute(OutfitBoneSync c, bool recordUndo, bool savedOnly)
         {
-            var result = new SyncResult();
             var root = FindAvatarRoot(c);
-            result.avatarRoot = root;
-            var plan = Plan(c.transform, root, c.referenceAvatar, c.records);
+            var result = new SyncResult { avatarRoot = root };
+            if (savedOnly && !c.IsInitialized)
+            {
+                if (c.NeedsMigration) result.warnings.Add($"{c.name}: 旧版の状態を維持します。編集画面で「適用」すると移行できます。");
+                return result;
+            }
+            var plan = MakePlan(c.transform, root, c.referenceAvatar, c.records, savedOnly);
             result.warnings.AddRange(plan.warnings);
             result.pairCount = plan.pairCount;
-            if (root == null || plan.pairCount == 0) return result;
+            if (!plan.CanApply) return result;
 
             if (recordUndo)
             {
@@ -458,26 +359,21 @@ namespace OutfitBoneSync.Editor
                 Undo.RecordObjects(plan.bones.Select(x => (Object)x.bone).ToArray(), "Outfit Bone Sync");
             }
 
-            // 合わせる前の値を控える（初めて見たボーンだけ）
-            int removed = c.records.RemoveAll(x => x.bone == null);
-            bool recordsChanged = removed > 0;
-            foreach (var bp in plan.bones.Where(x => x.newRecord))
+            bool update = plan.migrating || plan.bones.Any(x => x.newRecord || x.avatar == null)
+                || c.records.Count != plan.pairCount;
+            if (update && !savedOnly)
             {
-                c.records.Add(new OutfitBoneSync.BoneRecord
-                {
-                    bone = bp.bone,
-                    localPosition = bp.origPosition, localRotation = bp.origRotation, localScale = bp.origScale,
-                });
-                recordsChanged = true;
+                if (plan.migrating) c.legacyRecords = new List<OutfitBoneSync.BoneRecord>(c.records);
+                c.records = plan.bones.Where(x => x.avatar != null).Select(x => x.binding).ToList();
+                MarkDirty(c);
             }
-
             foreach (var bp in plan.bones.Where(x => x.Changes))
             {
                 SetLocal(bp.bone, bp.newPosition, bp.newRotation, bp.newScale);
                 result.changedCount++;
                 MarkDirty(bp.bone);
             }
-            if (recordsChanged) MarkDirty(c);
+            result.applied = true;
             return result;
         }
 
@@ -491,11 +387,12 @@ namespace OutfitBoneSync.Editor
             var group = Undo.GetCurrentGroup();
             Undo.SetCurrentGroupName("Outfit Bone Sync 元に戻す");
             Undo.RecordObject(c, "Outfit Bone Sync 元に戻す");
-            c.autoFollow = false;
+            bool migratingBack = c.legacyRecords.Count > 0;
+            if (!migratingBack) c.autoFollow = false;
             var n = Restore(c, true);
             OutfitBoneSyncAutoFollow.Forget(c);
             bool removable = !PrefabUtility.IsPartOfPrefabInstance(c) || PrefabUtility.IsAddedComponentOverride(c);
-            if (removable) Undo.DestroyObjectImmediate(c);
+            if (removable && !migratingBack) Undo.DestroyObjectImmediate(c);
             Undo.CollapseUndoOperations(group);
             return n;
         }
@@ -524,7 +421,7 @@ namespace OutfitBoneSync.Editor
         /// <summary>衣装のボーンを、合わせる前の値に戻して控えを消す。戻り値は値が変わったボーンの数。</summary>
         public static int Restore(OutfitBoneSync c, bool recordUndo)
         {
-            var bones = c.records.Where(x => x.bone != null).Select(x => x.bone).ToArray();
+            var bones = c.records.Where(x => x?.bone != null && x.bone.IsChildOf(c.transform)).Select(x => x.bone).ToArray();
             if (recordUndo)
             {
                 Undo.RecordObject(c, "Outfit Bone Sync Restore");
@@ -533,7 +430,7 @@ namespace OutfitBoneSync.Editor
             int n = 0;
             foreach (var rec in c.records)
             {
-                if (rec.bone == null) continue;
+                if (rec?.bone == null || !rec.bone.IsChildOf(c.transform)) continue;
                 var t = rec.bone;
                 // Unity の == は誤差を許すので、元の値にきっちり戻すために Equals で比べる
                 if (t.localPosition.Equals(rec.localPosition) && t.localRotation.Equals(rec.localRotation) &&
@@ -543,7 +440,8 @@ namespace OutfitBoneSync.Editor
                 MarkDirty(t);
                 n++;
             }
-            c.records.Clear();
+            c.records = c.legacyRecords;
+            c.legacyRecords = new List<OutfitBoneSync.BoneRecord>();
             MarkDirty(c);
             return n;
         }

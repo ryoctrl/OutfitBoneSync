@@ -1,0 +1,27 @@
+{
+    "name": "OutfitBoneSync.RegressionTests",
+    "references": [
+        "OutfitBoneSync.Editor",
+        "OutfitBoneSync.Runtime",
+        "VRC.SDKBase",
+        "nadena.dev.modular-avatar.core",
+        "nadena.dev.ndmf.runtime"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "optionalUnityReferences": [
+        "TestAssemblies"
+    ],
+    "autoReferenced": false,
+    "defineConstraints": [
+        "OBS_TEST_MA"
+    ],
+    "versionDefines": [
+        {
+            "name": "nadena.dev.modular-avatar",
+            "expression": "1.0.0",
+            "define": "OBS_TEST_MA"
+        }
+    ]
+}
