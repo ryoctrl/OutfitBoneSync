@@ -7,7 +7,7 @@ namespace OutfitBoneSync.Editor
     public static partial class BoneSyncCore
     {
         static SyncPlan MakePlan(Transform outfitRoot, Transform avatarRoot, GameObject referenceAvatar,
-            List<OutfitBoneSync.BoneRecord> records, bool savedOnly)
+            List<OutfitBoneSync.BoneRecord> records)
         {
             var plan = new SyncPlan { avatarRoot = avatarRoot, outfitRoot = outfitRoot };
             if (avatarRoot == null || outfitRoot == null || avatarRoot.IsChildOf(outfitRoot))
@@ -25,7 +25,6 @@ namespace OutfitBoneSync.Editor
                     if (r == null || r.bone == null) continue;
                     if (r.version != 0 && r.version != 1) return plan.Stop("未対応の記録形式です。");
                     if (r.version == 1) known[r.bone] = r;
-                    else plan.migrating = true;
                 }
             }
 
@@ -49,12 +48,10 @@ namespace OutfitBoneSync.Editor
                 };
                 if (saved == null || saved.avatarBone != a || saved.reference != referenceAvatar)
                 {
-                    if (savedOnly) return plan.Stop($"{t.name}: 対応先が変わりました。編集画面で再適用してください。");
                     reference ??= new ReferencePose(avatarRoot, referenceAvatar);
                     rest ??= new RestPose(avatarRoot, outfitRoot, reference, pairs);
                     if (!rest.TryOffset(pair, out var offset, out var source))
                         return plan.Stop($"{t.name}: {source}。元の Prefab・FBX とボーンの対応を確認してください。");
-                    bp.newRecord = true;
                     bp.binding = new OutfitBoneSync.BoneRecord
                     {
                         version = 1, bone = t, avatarBone = a, reference = referenceAvatar,
@@ -65,18 +62,7 @@ namespace OutfitBoneSync.Editor
                 map.Add(t, bp);
             }
 
-            // 対応から外れたボーンも管理下にある間だけ、復元用の控えを使って戻す。
-            foreach (var rec in known.Values)
-            {
-                if (map.ContainsKey(rec.bone) || !rec.bone.IsChildOf(outfitRoot)) continue;
-                if (savedOnly) return plan.Stop($"{rec.bone.name}: 対応が変わりました。編集画面で再適用してください。");
-                map.Add(rec.bone, new BonePlan
-                {
-                    bone = rec.bone, binding = rec,
-                    origPosition = rec.localPosition, origRotation = rec.localRotation, origScale = rec.localScale,
-                    curPosition = rec.bone.localPosition, curRotation = rec.bone.localRotation, curScale = rec.bone.localScale,
-                });
-            }
+            // 現在対応する骨だけを計画する。旧記録から対応外の骨を復元しない。
             plan.referenceDescription = reference?.Description ?? "保存済みの基準姿勢";
             plan.source = string.Join(" / ", map.Values.Where(x => x.avatar != null).Select(x => x.binding.source).Distinct());
             var ctx = new PlanContext(avatarRoot);
@@ -89,7 +75,7 @@ namespace OutfitBoneSync.Editor
             return plan;
         }
 
-        // 保存した R⁻¹O に本体の現在の C を掛ける。親にも同じ倍率を二重に掛けない。
+        // 基準姿勢の差 R⁻¹O に本体の現在の C を掛ける。親にも同じ倍率を二重に掛けない。
         sealed class PlanContext
         {
             readonly Transform root;

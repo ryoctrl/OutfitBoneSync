@@ -167,7 +167,14 @@ namespace OutfitBoneSync.Editor
                 GUILayout.Label("現在", head, GUILayout.MinWidth(90));
                 GUILayout.Label("適用後", head, GUILayout.MinWidth(90));
             }
-            foreach (var x in Walk(BuildTree(plan.outfitRoot, byBone.Keys)))
+            var tree = BuildTree(plan.outfitRoot, byBone.Keys);
+            if (byBone.ContainsKey(plan.outfitRoot))
+            {
+                var root = new TreeNode { bone = plan.outfitRoot, hasItem = true };
+                root.children.AddRange(tree);
+                tree = new List<TreeNode> { root };
+            }
+            foreach (var x in Walk(tree))
             {
                 if (!byBone.TryGetValue(x.Key.bone, out var boneRows))
                 {

@@ -7,10 +7,10 @@ namespace Mosin.Tests
     {
         // ネイル固有のデータや購入アセットは不要。親子2本の Bind Pose を持つ衣装で実行する。
         [TestCase(false, 1f, true, TestName = "PartialAdjustment")]
-        [TestCase(true, 1f, true, TestName = "MigrateDoubleScaleAndRestoreLegacy")]
+        [TestCase(true, 1f, true, TestName = "LegacyManualFitDoesNotReplaceRecords")]
         [TestCase(false, 1.1f, true, TestName = "RetainAuthoredScale")]
         [TestCase(true, 1f, false, TestName = "NoSourceLeavesLegacyUntouched")]
-        public void ApplyAndRestore(bool legacy, float authored, bool withSource)
+        public void FitOnceAndEdit(bool legacy, float authored, bool withSource)
         {
             var scene = UnityEditor.SceneManagement.EditorSceneManager.NewPreviewScene();
             var meshes = new System.Collections.Generic.List<Mesh>();
@@ -59,11 +59,11 @@ namespace Mosin.Tests
                 ma.LockMode = nadena.dev.modular_avatar.core.ArmatureLockMode.NotLocked;
                 ma.mergeTarget.Set(body.gameObject);
                 check(ma.mergeTargetObject == body.gameObject, "MA target");
-                var c = outfit.gameObject.AddComponent<OutfitBoneSync.OutfitBoneSync>();
-                c.autoFollow = false;
-                c.avatarRoot = root;
+                var c = legacy ? outfit.gameObject.AddComponent<OutfitBoneSync.OutfitBoneSync>() : null;
                 if (legacy)
                 {
+                    c.avatarRoot = root;
+                    c.autoFollow = true; // 旧シーンの保存値
                     c.records.Add(new OutfitBoneSync.OutfitBoneSync.BoneRecord
                     {
                         bone = finger, localScale = new Vector3(1.22f, 1.30f, 1.23f),
@@ -73,30 +73,41 @@ namespace Mosin.Tests
                 var before = legacy ? new Vector3(1.5006f, 1.69f, 1.5129f) : new Vector3(1.22f, 1.3f, 1.23f);
                 finger.localScale = before;
                 var oldPosition = finger.localPosition;
-                check(!OutfitBoneSync.Editor.BoneSyncCore.ApplySaved(c).applied && finger.localScale.Equals(before), "implicit migration");
-                var result = OutfitBoneSync.Editor.BoneSyncCore.Apply(c, false);
+                var result = OutfitBoneSync.Editor.OutfitBoneSyncMenu.FitOnce(outfit.gameObject, root);
+                check(outfit.GetComponentsInChildren<OutfitBoneSync.OutfitBoneSync>(true).Length == (legacy ? 1 : 0), "new component");
+                if (legacy) check(c.NeedsMigration && c.records.Count == 1 && c.records[0].localScale.x == 1.22f, "old record changed");
                 if (!withSource)
                 {
-                    check(!result.applied && result.warnings.Count > 0 && !c.IsInitialized &&
-                          finger.localScale.Equals(before) && c.NeedsMigration == legacy, "atomic refusal");
+                    check(!result.applied && result.warnings.Count > 0 && finger.localPosition.Equals(oldPosition) &&
+                          finger.localScale.Equals(before), "atomic refusal");
                 }
                 else
                 {
-                    check(result.applied && c.IsInitialized, "apply: " + string.Join(" / ", result.warnings.ToArray()));
-                    check(c.records.Count == 2 && c.records.TrueForAll(x => x.source == "Bind Pose"), "source");
+                    check(result.applied && result.changedCount > 0, "apply: " + string.Join(" / ", result.warnings.ToArray()));
                     check((finger.localPosition - target.localPosition).magnitude < 1e-6f, "position");
                     check(Mathf.Abs(finger.localScale.x - 1.23f * authored) < 1e-5f, "authored offset");
-                    if (authored == 1) check(finger.localScale.Equals(target.localScale) &&
-                                            finger.localPosition.Equals(target.localPosition), "exact match");
-                    var repeat = OutfitBoneSync.Editor.BoneSyncCore.Apply(c, false);
+                    var repeat = OutfitBoneSync.Editor.OutfitBoneSyncMenu.FitOnce(outfit.gameObject, root);
                     check(repeat.applied && repeat.changedCount == 0, "second apply");
+                    var manualPosition = finger.localPosition + new Vector3(.003f, .001f, 0);
+                    var manualScale = new Vector3(1.27f, 1.34f, 1.28f);
+                    var manualRotation = Quaternion.Euler(4, 5, 6);
+                    finger.localPosition = manualPosition;
+                    finger.localRotation = manualRotation;
+                    finger.localScale = manualScale;
                     target.localScale = new Vector3(1.12f, 1, 1);
-                    check(OutfitBoneSync.Editor.BoneSyncCore.ApplySaved(c).applied &&
-                          Mathf.Abs(finger.localScale.x - 1.12f * authored) < 1e-5f, "follow");
-                    OutfitBoneSync.Editor.BoneSyncCore.Restore(c, false);
-                    check(finger.localPosition.Equals(oldPosition) && finger.localScale.Equals(before), "restore values");
-                    check(!c.IsInitialized && c.NeedsMigration == legacy && c.records.Count == (legacy ? 1 : 0), "restore records");
-                    if (legacy) check(c.records[0].localScale.x == 1.22f, "old record lost");
+                    var preview = OutfitBoneSync.Editor.BoneSyncCore.PlanOnce(outfit, root);
+                    check(preview.CanApply && preview.ChangeCount > 0 && finger.localPosition.Equals(manualPosition)
+                          && finger.localScale.Equals(manualScale) && Quaternion.Angle(finger.localRotation, manualRotation) < .01f,
+                          "preview changed manual edits");
+                    if (legacy)
+                    {
+                        check(OutfitBoneSync.Editor.BoneSyncCore.DetachKeepingPose(c) && c == null, "detach");
+                        check(finger.localPosition.Equals(manualPosition) && finger.localScale.Equals(manualScale)
+                              && Quaternion.Angle(finger.localRotation, manualRotation) < .01f, "detach changed pose");
+                    }
+                    var next = OutfitBoneSync.Editor.OutfitBoneSyncMenu.FitOnce(outfit.gameObject, root);
+                    check(next.applied && Mathf.Abs(finger.localScale.x - 1.12f * authored) < 1e-5f, "explicit reapply");
+                    check(outfit.GetComponent<OutfitBoneSync.OutfitBoneSync>() == null, "reapply created component");
                 }
             }
             finally

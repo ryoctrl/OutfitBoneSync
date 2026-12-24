@@ -1,11 +1,10 @@
 # Outfit Bone Sync（衣装のボーン合わせ）
 
-アバターのボーン（Armature）を改変したときに、改変前の体用の衣装を、改変した分だけ動かして合わせる Unity エディターのツールです。
-使い方はパッケージの [README](Packages/jp.mosin.outfit-bone-sync/README.md) を見てください。
+開発版 2.0.0-beta.1 は、選択した衣装のボーンを改変後の体型に一度だけ合わせます。適用後は Transform を手で調整できます。自動追従、ビルド時の再計算、新しい管理コンポーネントの追加は行いません。
 
-[**0.1.x から 1.0.0 への移行ガイド**](docs/migration-1.0.md) · [リリース一覧](https://github.com/ryoctrl/OutfitBoneSync/releases)
+Unity では `Tools > ryoctrl > Outfit Bone Sync` を開きます。旧版の衣装はそのまま使えます。再適用すると手直しも上書きするため、対象と差分を確認してください。
 
-旧版を適用した衣装は、更新後に Unity で「適用」を押すと移行できます。移行までは、その衣装の自動追従とビルド時の再計算が止まります。
+[使い方・旧版の記録の扱い・スクリプト API](Packages/jp.mosin.outfit-bone-sync/README.md) · [リリース一覧](https://github.com/ryoctrl/OutfitBoneSync/releases) · [過去の 1.0.0 専用ガイド](docs/migration-1.0.md)
 
 ## 導入
 

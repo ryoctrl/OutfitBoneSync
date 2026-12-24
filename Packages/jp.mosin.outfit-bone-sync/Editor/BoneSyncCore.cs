@@ -50,7 +50,7 @@ namespace OutfitBoneSync.Editor
         public Vector3 origPosition, curPosition, newPosition;
         public Quaternion origRotation, curRotation, newRotation;
         public Vector3 origScale, curScale, newScale;
-        /// <summary>まだ控えていないボーン（適用すると今の値を合わせる前の値として控える）。</summary>
+        /// <summary>旧 API 互換用。単発適用では復元記録を作らない。</summary>
         public bool newRecord;
 
         internal OutfitBoneSync.BoneRecord binding;
@@ -330,67 +330,33 @@ namespace OutfitBoneSync.Editor
         /// </summary>
         public static SyncPlan Plan(Transform outfitRoot, Transform avatarRoot, GameObject referenceAvatar,
             List<OutfitBoneSync.BoneRecord> records)
-            => MakePlan(outfitRoot, avatarRoot, referenceAvatar, records, false);
+            => MakePlan(outfitRoot, avatarRoot, referenceAvatar, records);
 
-        /// <summary>明示的な適用。旧記録を退避し、実際の適用直前の値を復元用に保存する。</summary>
+        /// <summary>旧コンポーネントから明示適用する場合も、復元記録には触れない。</summary>
         public static SyncResult Apply(OutfitBoneSync c, bool recordUndo)
-            => Execute(c, recordUndo, false);
+            => ApplyPlan(PlanOnce(c.transform, FindAvatarRoot(c)), recordUndo);
 
-        /// <summary>自動追従・ビルド専用。基準の新規作成や旧記録の移行はしない。</summary>
-        public static SyncResult ApplySaved(OutfitBoneSync c) => Execute(c, false, true);
-
-        static SyncResult Execute(OutfitBoneSync c, bool recordUndo, bool savedOnly)
+        [System.Obsolete("自動追従とビルド時の再適用は廃止しました。明示的に FitOnce を呼んでください。")]
+        public static SyncResult ApplySaved(OutfitBoneSync c)
         {
-            var root = FindAvatarRoot(c);
-            var result = new SyncResult { avatarRoot = root };
-            if (savedOnly && !c.IsInitialized)
-            {
-                if (c.NeedsMigration) result.warnings.Add($"{c.name}: 旧版の状態を維持します。編集画面で「適用」すると移行できます。");
-                return result;
-            }
-            var plan = MakePlan(c.transform, root, c.referenceAvatar, c.records, savedOnly);
-            result.warnings.AddRange(plan.warnings);
-            result.pairCount = plan.pairCount;
-            if (!plan.CanApply) return result;
-
-            if (recordUndo)
-            {
-                Undo.RecordObject(c, "Outfit Bone Sync");
-                Undo.RecordObjects(plan.bones.Select(x => (Object)x.bone).ToArray(), "Outfit Bone Sync");
-            }
-
-            bool update = plan.migrating || plan.bones.Any(x => x.newRecord || x.avatar == null)
-                || c.records.Count != plan.pairCount;
-            if (update && !savedOnly)
-            {
-                if (plan.migrating) c.legacyRecords = new List<OutfitBoneSync.BoneRecord>(c.records);
-                c.records = plan.bones.Where(x => x.avatar != null).Select(x => x.binding).ToList();
-                MarkDirty(c);
-            }
-            foreach (var bp in plan.bones.Where(x => x.Changes))
-            {
-                SetLocal(bp.bone, bp.newPosition, bp.newRotation, bp.newScale);
-                result.changedCount++;
-                MarkDirty(bp.bone);
-            }
-            result.applied = true;
+            var result = new SyncResult { avatarRoot = c != null ? FindAvatarRoot(c) : null };
+            result.warnings.Add("保存済み記録からの自動適用は廃止されました。");
             return result;
         }
 
         /// <summary>
         /// 衣装のボーンを合わせる前の値に戻し、このコンポーネントを外す（1 回の Ctrl+Z で取り消せる）。
-        /// プレハブに元から入っていて外せないときは、戻して「自動で合わせ直す」をオフにする。
+        /// 旧版の復元専用。Prefab 由来の場合はコンポーネントを残す。
         /// </summary>
         public static int RevertAndRemove(OutfitBoneSync c)
         {
+            if (!CanEdit(c)) return 0;
             Undo.IncrementCurrentGroup();
             var group = Undo.GetCurrentGroup();
             Undo.SetCurrentGroupName("Outfit Bone Sync 元に戻す");
             Undo.RecordObject(c, "Outfit Bone Sync 元に戻す");
             bool migratingBack = c.legacyRecords.Count > 0;
-            if (!migratingBack) c.autoFollow = false;
             var n = Restore(c, true);
-            OutfitBoneSyncAutoFollow.Forget(c);
             bool removable = !PrefabUtility.IsPartOfPrefabInstance(c) || PrefabUtility.IsAddedComponentOverride(c);
             if (removable && !migratingBack) Undo.DestroyObjectImmediate(c);
             Undo.CollapseUndoOperations(group);
@@ -421,6 +387,7 @@ namespace OutfitBoneSync.Editor
         /// <summary>衣装のボーンを、合わせる前の値に戻して控えを消す。戻り値は値が変わったボーンの数。</summary>
         public static int Restore(OutfitBoneSync c, bool recordUndo)
         {
+            if (!CanEdit(c)) return 0;
             var bones = c.records.Where(x => x?.bone != null && x.bone.IsChildOf(c.transform)).Select(x => x.bone).ToArray();
             if (recordUndo)
             {
@@ -511,7 +478,7 @@ namespace OutfitBoneSync.Editor
             return list;
         }
 
-        /// <summary>自動で合わせ直すかの判定に使う、対応するアバターのボーンとその親の値の要約。</summary>
+        /// <summary>旧 API 互換用。ツール自身は姿勢を監視しない。</summary>
         public static int AvatarPoseHash(OutfitBoneSync c, out bool valid)
         {
             valid = false;

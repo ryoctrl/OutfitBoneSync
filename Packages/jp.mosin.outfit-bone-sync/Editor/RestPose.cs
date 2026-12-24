@@ -7,7 +7,7 @@ namespace OutfitBoneSync.Editor
 {
     public static partial class BoneSyncCore
     {
-        // 初回と旧版の明示的な移行時だけ使う。結果は本体ボーンの基準空間で保存する。
+        // 単発適用のたびに本体と衣装の基準姿勢を取得する。結果は計画内だけで使う。
         sealed class RestPose
         {
             readonly Transform avatar, outfit;

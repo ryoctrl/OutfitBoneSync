@@ -4,13 +4,9 @@ using UnityEngine;
 
 namespace OutfitBoneSync
 {
-    /// <summary>
-    /// 衣装のボーンを、アバターのボーンの改変（Position・Rotation・Scale を元のアバターから変えた分）に合わせる。
-    /// 衣装のルートに付ける。基準姿勢の差と、元に戻すための適用直前の値を分けて保存する。
-    /// アップロード時（と Play Mode）は、NDMF があれば Modular Avatar の処理より前にもう一度合わせてから、このコンポーネントを消す。
-    /// </summary>
+    /// <summary>旧シーンの設定・復元記録を読むための互換型。自動適用は行わない。</summary>
     [DisallowMultipleComponent]
-    [AddComponentMenu("Outfit Bone Sync/衣装のボーン合わせ")]
+    [AddComponentMenu("")]
     public class OutfitBoneSync : MonoBehaviour, VRC.SDKBase.IEditorOnly
     {
         [Tooltip("対象アバターのルート。未指定時は親の VRC Avatar Descriptor を使用")]
@@ -19,10 +15,10 @@ namespace OutfitBoneSync
         [Tooltip("基準アバター（配布元プレハブなど、改変前のアバター）。未指定時は元 FBX のボーン値を使用")]
         public GameObject referenceAvatar;
 
-        [Tooltip("自動追従: アバターのボーン変更時に衣装へ再適用（編集時）")]
-        public bool autoFollow = true;
+        // 旧シーンとのシリアライズ互換用。true が残っていても監視・再適用しない。
+        [HideInInspector] public bool autoFollow;
 
-        [Tooltip("適用前の衣装ボーンの値（自動記録）")]
+        [Tooltip("旧版で記録した衣装ボーンの値")]
         public List<BoneRecord> records = new List<BoneRecord>();
 
         // 旧コンポーネントには新しいフィールドがない。シーンを開いただけでは移行しない。
